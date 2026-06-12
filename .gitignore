@@ -1,0 +1,67 @@
+# Nix
+result
+result-*
+.direnv/
+
+# Backend
+ChessBackend/bin/
+ChessBackend/obj/
+ChessBackend/*.db
+ChessBackend/*.db-shm
+ChessBackend/*.db-wal
+.nuget-packages/
+
+# Tests
+ChessBackend.Tests/bin/
+ChessBackend.Tests/obj/
+
+# Frontend
+ChessFrontend/node_modules/
+ChessFrontend/dist/
+ChessFrontend/.vite/
+node_modules/
+pnpm-lock.yaml
+
+# Environment
+.env
+.env.local
+.env.production
+.env.development
+
+# Docker
+docker-compose.override.yml
+*.dockerignore
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Secrets
+secrets/
+*.pem
+*.key
+
+# Backup
+*.backup
+*.bak
+
+# Temporary markdown files
+RESTART_*.md
+ROLLBACK_*.md
+FINAL_FIX.md
+FIX_SYNC_ISSUE.md
+QUICK_START.md
+CHANGELOG.md
+UPDATES.md
+RECONNECT_FEATURE.md
+RESTART_INSTRUCTIONS.md
