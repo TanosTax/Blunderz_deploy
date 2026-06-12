@@ -1,13 +1,16 @@
--- Cleanup old active games that are likely abandoned
--- This script marks games as Abandoned if they are Active but haven't been updated in over 1 hour
+-- One-off cleanup: delete stale games (matches StaleGameCleanupService defaults)
+-- Moves and chat messages are removed via ON DELETE CASCADE
 
-UPDATE "Games"
-SET "Status" = 3  -- Abandoned
+DELETE FROM "Games"
 WHERE "Status" = 1  -- Active
-  AND "StartedAt" < NOW() - INTERVAL '1 hour'
-  AND "CompletedAt" IS NULL;
+  AND COALESCE("StartedAt", "CreatedAt") < NOW() - INTERVAL '2 hours';
 
--- Show how many games were updated
-SELECT COUNT(*) as "AbandonedGamesCount"
-FROM "Games"
-WHERE "Status" = 3;
+DELETE FROM "Games"
+WHERE "Status" = 0  -- Pending
+  AND "CreatedAt" < NOW() - INTERVAL '1 hour';
+
+DELETE FROM "Games"
+WHERE "Status" = 3  -- Abandoned
+  AND COALESCE("CompletedAt", "StartedAt", "CreatedAt") < NOW() - INTERVAL '7 days';
+
+SELECT "Status", COUNT(*) AS count FROM "Games" GROUP BY "Status" ORDER BY "Status";

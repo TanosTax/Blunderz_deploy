@@ -38,6 +38,7 @@ builder.Services.AddHttpClient<AICoachService>()
         client.Timeout = TimeSpan.FromMinutes(5);
     });
 builder.Services.AddHostedService<DisconnectTimeoutService>();
+builder.Services.AddHostedService<StaleGameCleanupService>();
 builder.Services.AddHostedService<TournamentRoundSchedulerService>();
 builder.Services.AddHostedService<TournamentCleanupService>();
 

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using ChessBackend.Data;
 using ChessBackend.Models;
 using Microsoft.AspNetCore.SignalR;
@@ -10,16 +11,20 @@ public class DisconnectTimeoutService : BackgroundService
 {
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<DisconnectTimeoutService> _logger;
-    private readonly TimeSpan _checkInterval = TimeSpan.FromSeconds(5);
+    private readonly TimeSpan _checkInterval = TimeSpan.FromSeconds(10);
     private readonly TimeSpan _heartbeatTimeout = TimeSpan.FromSeconds(15);
     private readonly TimeSpan _disconnectTimeout = TimeSpan.FromMinutes(2);
+    private readonly TimeSpan _maxActiveAge;
+    private readonly ConcurrentDictionary<(Guid GameId, int PlayerId), byte> _timeoutNotified = new();
 
     public DisconnectTimeoutService(
         IServiceProvider serviceProvider,
-        ILogger<DisconnectTimeoutService> logger)
+        ILogger<DisconnectTimeoutService> logger,
+        IConfiguration configuration)
     {
         _serviceProvider = serviceProvider;
         _logger = logger;
+        _maxActiveAge = TimeSpan.FromHours(configuration.GetValue("GameCleanup:ActiveGameMaxHours", 2));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -37,8 +42,7 @@ public class DisconnectTimeoutService : BackgroundService
                 _logger.LogError(ex, "Error checking disconnected games");
             }
 
-            //await Task.Delay(_checkInterval, stoppingToken);
-	    await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+            await Task.Delay(_checkInterval, stoppingToken);
         }
     }
 
@@ -49,70 +53,77 @@ public class DisconnectTimeoutService : BackgroundService
         var hubContext = scope.ServiceProvider.GetRequiredService<IHubContext<ChessHub>>();
 
         var now = DateTime.UtcNow;
+        var minStartedAt = now - _maxActiveAge;
         var heartbeatThreshold = now - _heartbeatTimeout;
         var timeoutThreshold = now - _disconnectTimeout;
 
         var games = await context.Games
-            .Include(g => g.WhitePlayer)
-            .Include(g => g.BlackPlayer)
-            .Where(g => g.Status == GameStatus.Active)
+            .Where(g => g.Status == GameStatus.Active &&
+                        (g.StartedAt ?? g.CreatedAt) >= minStartedAt &&
+                        (g.WhitePlayerLastSeen != null || g.BlackPlayerLastSeen != null))
             .ToListAsync();
+
+        if (games.Count == 0)
+        {
+            return;
+        }
+
+        var changed = false;
 
         foreach (var game in games)
         {
-            // Check white player heartbeat
-            if (game.WhitePlayerLastSeen.HasValue)
-            {
-                if (game.WhitePlayerLastSeen.Value < heartbeatThreshold && game.WhitePlayerConnected)
-                {
-                    // Mark as disconnected
-                    game.WhitePlayerConnected = false;
-                    await context.SaveChangesAsync();
-                    await hubContext.Clients.Group(game.Id.ToString()).SendAsync("PlayerDisconnected", new { playerId = game.WhitePlayerId });
-                    _logger.LogInformation($"White player {game.WhitePlayerId} marked as disconnected in game {game.Id}");
-                }
-                
-                if (game.WhitePlayerLastSeen.Value < timeoutThreshold && !game.WhitePlayerConnected)
-                {
-                    // 2 minutes timeout - allow claim victory
-                    await hubContext.Clients.Group(game.Id.ToString()).SendAsync("OpponentDisconnectedTimeout", new 
-                    { 
-                        disconnectedPlayerId = game.WhitePlayerId 
-                    });
-                }
-            }
+            changed |= await CheckPlayerDisconnect(
+                game, game.WhitePlayerId, game.WhitePlayerLastSeen,
+                game.WhitePlayerConnected, heartbeatThreshold, timeoutThreshold,
+                hubContext, connected => game.WhitePlayerConnected = connected);
 
-            // Check black player heartbeat
-            if (game.BlackPlayerLastSeen.HasValue)
-            {
-                if (game.BlackPlayerLastSeen.Value < heartbeatThreshold && game.BlackPlayerConnected)
-                {
-                    // Mark as disconnected
-                    game.BlackPlayerConnected = false;
-                    await context.SaveChangesAsync();
-                    await hubContext.Clients.Group(game.Id.ToString()).SendAsync("PlayerDisconnected", new { playerId = game.BlackPlayerId });
-                    _logger.LogInformation($"Black player {game.BlackPlayerId} marked as disconnected in game {game.Id}");
-                }
-                
-                if (game.BlackPlayerLastSeen.Value < timeoutThreshold && !game.BlackPlayerConnected)
-                {
-                    // 2 minutes timeout - allow claim victory
-                    await hubContext.Clients.Group(game.Id.ToString()).SendAsync("OpponentDisconnectedTimeout", new 
-                    { 
-                        disconnectedPlayerId = game.BlackPlayerId 
-                    });
-                }
-            }
+            changed |= await CheckPlayerDisconnect(
+                game, game.BlackPlayerId, game.BlackPlayerLastSeen,
+                game.BlackPlayerConnected, heartbeatThreshold, timeoutThreshold,
+                hubContext, connected => game.BlackPlayerConnected = connected);
+        }
+
+        if (changed)
+        {
+            await context.SaveChangesAsync();
         }
     }
 
-    private async Task EndGameByTimeout(
-        Game game, 
-        int winnerId, 
-        ChessDbContext context,
-        IHubContext<ChessHub> hubContext)
+    private async Task<bool> CheckPlayerDisconnect(
+        Game game,
+        int playerId,
+        DateTime? lastSeen,
+        bool isConnected,
+        DateTime heartbeatThreshold,
+        DateTime timeoutThreshold,
+        IHubContext<ChessHub> hubContext,
+        Action<bool> setConnected)
     {
-        // This method is no longer used - timeout is handled by OpponentDisconnectedTimeout event
-        _logger.LogInformation($"EndGameByTimeout called for game {game.Id}");
+        if (!lastSeen.HasValue)
+        {
+            return false;
+        }
+
+        var changed = false;
+
+        if (lastSeen.Value < heartbeatThreshold && isConnected)
+        {
+            setConnected(false);
+            changed = true;
+            await hubContext.Clients.Group(game.Id.ToString())
+                .SendAsync("PlayerDisconnected", new { playerId });
+            _logger.LogDebug("Player {PlayerId} marked as disconnected in game {GameId}", playerId, game.Id);
+        }
+
+        if (lastSeen.Value < timeoutThreshold && !isConnected)
+        {
+            if (_timeoutNotified.TryAdd((game.Id, playerId), 0))
+            {
+                await hubContext.Clients.Group(game.Id.ToString())
+                    .SendAsync("OpponentDisconnectedTimeout", new { disconnectedPlayerId = playerId });
+            }
+        }
+
+        return changed;
     }
 }

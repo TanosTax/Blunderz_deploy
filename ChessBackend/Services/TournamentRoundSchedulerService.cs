@@ -9,6 +9,8 @@ public class TournamentRoundSchedulerService : BackgroundService
 {
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<TournamentRoundSchedulerService> _logger;
+    private static readonly TimeSpan MaxIdleDelay = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan MinPollDelay = TimeSpan.FromSeconds(5);
 
     public TournamentRoundSchedulerService(IServiceProvider serviceProvider, ILogger<TournamentRoundSchedulerService> logger)
     {
@@ -18,48 +20,75 @@ public class TournamentRoundSchedulerService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Simple polling scheduler
         while (!stoppingToken.IsCancellationRequested)
         {
+            var nextDelay = MaxIdleDelay;
+
             try
             {
-                await using var scope = _serviceProvider.CreateAsyncScope();
-                var context = scope.ServiceProvider.GetRequiredService<ChessDbContext>();
-                var tournamentService = scope.ServiceProvider.GetRequiredService<TournamentService>();
-
-                var now = DateTime.UtcNow;
-                var due = await context.Tournaments
-                    .Where(t => t.Status == TournamentStatus.InProgress && t.RoundReadyAt != null && t.RoundReadyAt <= now)
-                    .OrderBy(t => t.RoundReadyAt)
-                    .Take(20)
-                    .ToListAsync(stoppingToken);
-
-                foreach (var t in due)
-                {
-                    // Prevent duplicate generation
-                    var nextRound = t.CurrentRound + 1;
-                    _logger.LogInformation("Generating next round {Round} for tournament {TournamentId}", nextRound, t.Id);
-
-                    t.RoundReadyAt = null;
-                    t.CurrentRound = nextRound;
-                    await context.SaveChangesAsync(stoppingToken);
-
-                    await tournamentService.GenerateRoundAsync(t.Id, nextRound);
-                }
+                nextDelay = await ProcessDueRounds(stoppingToken);
             }
             catch (PostgresException ex) when (ex.SqlState == "42P01")
             {
-                // Table doesn't exist yet (migrations not applied). Avoid log spam.
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                nextDelay = TimeSpan.FromSeconds(30);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Tournament scheduler error");
+                nextDelay = TimeSpan.FromSeconds(30);
             }
 
-            //await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
-	    await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+            await Task.Delay(nextDelay, stoppingToken);
         }
     }
-}
 
+    private async Task<TimeSpan> ProcessDueRounds(CancellationToken stoppingToken)
+    {
+        await using var scope = _serviceProvider.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<ChessDbContext>();
+        var tournamentService = scope.ServiceProvider.GetRequiredService<TournamentService>();
+
+        var now = DateTime.UtcNow;
+        var due = await context.Tournaments
+            .Where(t => t.Status == TournamentStatus.InProgress && t.RoundReadyAt != null && t.RoundReadyAt <= now)
+            .OrderBy(t => t.RoundReadyAt)
+            .Take(20)
+            .ToListAsync(stoppingToken);
+
+        foreach (var t in due)
+        {
+            var nextRound = t.CurrentRound + 1;
+            _logger.LogInformation("Generating next round {Round} for tournament {TournamentId}", nextRound, t.Id);
+
+            t.RoundReadyAt = null;
+            t.CurrentRound = nextRound;
+            await context.SaveChangesAsync(stoppingToken);
+
+            await tournamentService.GenerateRoundAsync(t.Id, nextRound);
+        }
+
+        if (due.Count > 0)
+        {
+            return MinPollDelay;
+        }
+
+        var nextReadyAt = await context.Tournaments
+            .Where(t => t.Status == TournamentStatus.InProgress && t.RoundReadyAt != null)
+            .OrderBy(t => t.RoundReadyAt)
+            .Select(t => t.RoundReadyAt)
+            .FirstOrDefaultAsync(stoppingToken);
+
+        if (nextReadyAt == null)
+        {
+            return MaxIdleDelay;
+        }
+
+        var untilNext = nextReadyAt.Value - now;
+        if (untilNext <= TimeSpan.Zero)
+        {
+            return MinPollDelay;
+        }
+
+        return untilNext < MaxIdleDelay ? untilNext : MaxIdleDelay;
+    }
+}
