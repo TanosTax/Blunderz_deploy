@@ -14,12 +14,10 @@ builder.Services.AddControllers()
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-// Env из docker-compose должен перебивать appsettings.json (там другой fallback-пароль для localhost)
-var connectionString =
-    Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
-    ?? Environment.GetEnvironmentVariable("DefaultConnection")
-    ?? builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? "Host=localhost;Database=chessdb;Username=postgres;Password=postgres123";
+// Env из docker-compose / .env перебивает appsettings.json
+var connectionString = ResolveConnectionString(builder);
+var csb = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
+Console.WriteLine($"[DB] Connecting to {csb.Host}:{csb.Port}/{csb.Database} as {csb.Username}");
 
 builder.Services.AddDbContext<ChessDbContext>(options =>
     options.UseNpgsql(connectionString));
@@ -95,3 +93,23 @@ app.MapHub<ChessBackend.Hubs.ChessHub>("/hubs/chess");
 app.MapGet("/health", () => Results.Ok(new { status = "healthy", timestamp = DateTime.UtcNow }));
 
 app.Run();
+
+static string ResolveConnectionString(WebApplicationBuilder builder)
+{
+    var fromEnv =
+        Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
+        ?? Environment.GetEnvironmentVariable("DefaultConnection");
+    if (!string.IsNullOrWhiteSpace(fromEnv))
+        return fromEnv;
+
+    // Тот же POSTGRES_PASSWORD из .env, что у контейнера postgres (env_file)
+    var password = Environment.GetEnvironmentVariable("POSTGRES_PASSWORD");
+    if (!string.IsNullOrWhiteSpace(password))
+    {
+        var host = Environment.GetEnvironmentVariable("POSTGRES_HOST") ?? "postgres";
+        return $"Host={host};Port=5432;Database=chessdb;Username=postgres;Password={password}";
+    }
+
+    return builder.Configuration.GetConnectionString("DefaultConnection")
+        ?? "Host=localhost;Database=chessdb;Username=postgres;Password=postgres123";
+}

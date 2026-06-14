@@ -37,7 +37,7 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:80
-      - ConnectionStrings__DefaultConnection=Host=postgres;Port=5432;Database=chessdb;Username=postgres;Password=${POSTGRES_PASSWORD:-postgres123}
+      - POSTGRES_HOST=postgres
       - JWT_SECRET=${JWT_SECRET:-super-secret-key-for-development-32chars}
       - Stockfish__Path=/usr/local/bin/stockfish
       - Ollama__Url=http://ollama:11434
