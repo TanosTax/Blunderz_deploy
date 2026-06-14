@@ -102,14 +102,19 @@ static string ResolveConnectionString(WebApplicationBuilder builder)
     if (!string.IsNullOrWhiteSpace(fromEnv))
         return fromEnv;
 
-    // Тот же POSTGRES_PASSWORD из .env, что у контейнера postgres (env_file)
+    var dockerHost = Environment.GetEnvironmentVariable("POSTGRES_HOST");
     var password = Environment.GetEnvironmentVariable("POSTGRES_PASSWORD");
-    if (!string.IsNullOrWhiteSpace(password))
+
+    if (!string.IsNullOrWhiteSpace(dockerHost))
     {
-        var host = Environment.GetEnvironmentVariable("POSTGRES_HOST") ?? "postgres";
-        return $"Host={host};Port=5432;Database=chessdb;Username=postgres;Password={password}";
+        if (string.IsNullOrWhiteSpace(password))
+            throw new InvalidOperationException("POSTGRES_PASSWORD is required when POSTGRES_HOST is set (check .env and docker-compose).");
+
+        Console.WriteLine("[DB] Using POSTGRES_PASSWORD from environment");
+        return $"Host={dockerHost};Port=5432;Database=chessdb;Username=postgres;Password={password}";
     }
 
+    Console.WriteLine("[DB] Using appsettings fallback (local development)");
     return builder.Configuration.GetConnectionString("DefaultConnection")
         ?? "Host=localhost;Database=chessdb;Username=postgres;Password=postgres123";
 }

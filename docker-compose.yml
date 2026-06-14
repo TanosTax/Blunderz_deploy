@@ -1,6 +1,8 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    build:
+      context: ./docker/postgres
+    image: blunderz-postgres
     container_name: blunderz_postgres
     restart: unless-stopped
     env_file:
@@ -10,7 +12,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -38,6 +40,7 @@ services:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:80
       - POSTGRES_HOST=postgres
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres123}
       - JWT_SECRET=${JWT_SECRET:-super-secret-key-for-development-32chars}
       - Stockfish__Path=/usr/local/bin/stockfish
       - Ollama__Url=http://ollama:11434
