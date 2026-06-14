@@ -14,10 +14,12 @@ builder.Services.AddControllers()
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-// Настройка PostgreSQL - работает и в Docker, и локально
-var connectionString = Environment.GetEnvironmentVariable("DefaultConnection")
+// Env из docker-compose должен перебивать appsettings.json (там другой fallback-пароль для localhost)
+var connectionString =
+    Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
+    ?? Environment.GetEnvironmentVariable("DefaultConnection")
     ?? builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? "Host=localhost;Database=chessdb;Username=postgres;Password=postgres";
+    ?? "Host=localhost;Database=chessdb;Username=postgres;Password=postgres123";
 
 builder.Services.AddDbContext<ChessDbContext>(options =>
     options.UseNpgsql(connectionString));
